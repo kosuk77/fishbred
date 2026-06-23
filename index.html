@@ -40,6 +40,8 @@
       border-radius: 12px;
       box-shadow: 0 0 40px #1565c088;
       cursor: none;
+      max-width: 100%;
+      touch-action: none;
     }
 
     #message {
@@ -101,8 +103,20 @@
 
     canvas.addEventListener('mousemove', e => {
       const rect = canvas.getBoundingClientRect();
-      mouseX = e.clientX - rect.left;
+      mouseX = (e.clientX - rect.left) * (W / rect.width);
     });
+
+    canvas.addEventListener('touchmove', e => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      mouseX = (e.touches[0].clientX - rect.left) * (W / rect.width);
+    }, { passive: false });
+
+    canvas.addEventListener('touchstart', e => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      mouseX = (e.touches[0].clientX - rect.left) * (W / rect.width);
+    }, { passive: false });
 
     // --- Fish types ---
     const FISH_TYPES = [
