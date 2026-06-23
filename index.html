@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FishBred - 물고기 잡기</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #0a1628;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Segoe UI', sans-serif;
+      color: #fff;
+    }
+
+    h1 {
+      font-size: 2rem;
+      margin-bottom: 8px;
+      color: #4fc3f7;
+      text-shadow: 0 0 20px #4fc3f7aa;
+    }
+
+    #hud {
+      display: flex;
+      gap: 40px;
+      margin-bottom: 12px;
+      font-size: 1.1rem;
+    }
+
+    #hud span { color: #b3e5fc; }
+    #hud strong { color: #fff; }
+
+    canvas {
+      border: 2px solid #1565c0;
+      border-radius: 12px;
+      box-shadow: 0 0 40px #1565c088;
+      cursor: none;
+      max-width: 100%;
+      touch-action: none;
+    }
+
+    #message {
+      margin-top: 16px;
+      font-size: 1rem;
+      color: #81d4fa;
+      min-height: 1.4em;
+    }
+
+    #restart-btn {
+      display: none;
+      margin-top: 12px;
+      padding: 10px 32px;
+      background: #1565c0;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 1rem;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    #restart-btn:hover { background: #1976d2; }
+  </style>
+</head>
+<body>
+  <h1>🐟 FishBred</h1>
+  <div id="hud">
+    <div><span>점수 </span><strong id="score-display">0</strong></div>
+    <div><span>레벨 </span><strong id="level-display">1</strong></div>
+    <div><span>남은 시간 </span><strong id="time-display">60</strong>s</div>
+    <div><span>최고 점수 </span><strong id="best-display">0</strong></div>
+  </div>
+  <canvas id="game" width="700" height="500"></canvas>
+  <div id="message">마우스를 움직여 낚싯줄을 조종하세요!</div>
+  <button id="restart-btn" onclick="startGame()">다시 시작</button>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    const W = canvas.width;
+    const H = canvas.height;
+    const WATER_Y = 120;
+
+    let score = 0, level = 1, timeLeft = 60, best = 0;
+    let gameOver = false;
+    let mouseX = W / 2;
+    let animId;
+    let lastTime = 0;
+    let timerAccum = 0;
+
+    const scoreEl = document.getElementById('score-display');
+    const levelEl = document.getElementById('level-display');
+    const timeEl = document.getElementById('time-display');
+    const bestEl = document.getElementById('best-display');
+    const msgEl = document.getElementById('message');
+    const restartBtn = document.getElementById('restart-btn');
+
+    canvas.addEventListener('mousemove', e => {
+      const rect = canvas.getBoundingClientRect();
+      mouseX = (e.clientX - rect.left) * (W / rect.width);
+    });
+
+    canvas.addEventListener('touchmove', e => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      mouseX = (e.touches[0].clientX - rect.left) * (W / rect.width);
+    }, { passive: false });
+
+    canvas.addEventListener('touchstart', e => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      mouseX = (e.touches[0].clientX - rect.left) * (W / rect.width);
+    }, { passive: false });
+
+    // --- Fish types ---
+    const FISH_TYPES = [
+      { name: 'common',  emoji: '🐟', points: 10, speed: 1.2, size: 28, color: '#4dd0e1' },
+      { name: 'gold',    emoji: '🐠', points: 25, speed: 1.8, size: 26, color: '#ffb300' },
+      { name: 'puffer',  emoji: '🐡', points: 15, speed: 0.8, size: 34, color: '#ab47bc' },
+      { name: 'shark',   emoji: '🦈', points: -20, speed: 2.2, size: 40, color: '#ef5350' },
+    ];
+
+    let fishes = [];
+    let hook = { x: W / 2, y: WATER_Y + 30, vy: 0, falling: true };
+    let particles = [];
+    let spawnTimer = 0;
+
+    function spawnFish() {
+      const type = FISH_TYPES[Math.floor(Math.random() * FISH_TYPES.length)];
+      const fromLeft = Math.random() < 0.5;
+      fishes.push({
+        x: fromLeft ? -50 : W + 50,
+        y: WATER_Y + 40 + Math.random() * (H - WATER_Y - 80),
+        vx: (fromLeft ? 1 : -1) * (type.speed + (level - 1) * 0.3) * (0.8 + Math.random() * 0.4),
+        type,
+        alive: true,
+        scale: 1,
+      });
+    }
+
+    function addParticles(x, y, color, count) {
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 1 + Math.random() * 3;
+        particles.push({
+          x, y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 2,
+          life: 1,
+          color,
+          r: 3 + Math.random() * 4,
+        });
+      }
+    }
+
+    function startGame() {
+      score = 0; level = 1; timeLeft = 60;
+      gameOver = false;
+      fishes = []; particles = [];
+      hook = { x: W / 2, y: WATER_Y + 30, vy: 2, falling: true };
+      spawnTimer = 0;
+      scoreEl.textContent = 0;
+      levelEl.textContent = 1;
+      timeEl.textContent = 60;
+      msgEl.textContent = '마우스를 움직여 낚싯줄을 조종하세요!';
+      restartBtn.style.display = 'none';
+      cancelAnimationFrame(animId);
+      lastTime = 0;
+      animId = requestAnimationFrame(loop);
+    }
+
+    function loop(ts) {
+      if (!lastTime) lastTime = ts;
+      const dt = (ts - lastTime) / 1000;
+      lastTime = ts;
+
+      if (!gameOver) update(dt);
+      draw();
+
+      if (!gameOver) animId = requestAnimationFrame(loop);
+    }
+
+    function update(dt) {
+      // Timer
+      timerAccum += dt;
+      if (timerAccum >= 1) {
+        timerAccum -= 1;
+        timeLeft--;
+        timeEl.textContent = timeLeft;
+        if (timeLeft <= 0) endGame();
+      }
+
+      // Level up
+      level = 1 + Math.floor(score / 100);
+      levelEl.textContent = level;
+
+      // Hook movement
+      const targetX = mouseX;
+      hook.x += (targetX - hook.x) * 0.15;
+
+      if (hook.falling) {
+        hook.vy += 200 * dt;
+        hook.y += hook.vy * dt;
+        if (hook.y > H - 40) { hook.vy = -hook.vy * 0.6; }
+        if (hook.y < WATER_Y + 20) { hook.y = WATER_Y + 20; hook.vy = Math.abs(hook.vy) * 0.5; }
+      }
+
+      // Spawn fish
+      const spawnInterval = Math.max(0.6, 2.0 - level * 0.15);
+      spawnTimer += dt;
+      if (spawnTimer >= spawnInterval) {
+        spawnTimer = 0;
+        spawnFish();
+        if (level > 3) spawnFish();
+      }
+
+      // Update fish
+      fishes.forEach(f => {
+        if (!f.alive) return;
+        f.x += f.vx;
+
+        // Check hook collision
+        const dx = f.x - hook.x;
+        const dy = f.y - hook.y;
+        if (Math.sqrt(dx * dx + dy * dy) < f.type.size / 2 + 12) {
+          f.alive = false;
+          const gained = f.type.points;
+          score = Math.max(0, score + gained);
+          scoreEl.textContent = score;
+          addParticles(f.x, f.y, f.type.color, gained > 0 ? 12 : 6);
+          msgEl.textContent = gained > 0
+            ? `+${gained}점! ${f.type.name === 'gold' ? '대박!' : '잡았다!'}`
+            : `앗! 상어다! ${gained}점...`;
+          hook.vy = -300;
+        }
+      });
+
+      // Remove off-screen fish
+      fishes = fishes.filter(f => f.alive && f.x > -100 && f.x < W + 100);
+
+      // Particles
+      particles.forEach(p => {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 4 * dt;
+        p.life -= dt * 2;
+      });
+      particles = particles.filter(p => p.life > 0);
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+
+      // Sky gradient
+      const sky = ctx.createLinearGradient(0, 0, 0, WATER_Y);
+      sky.addColorStop(0, '#0d1b2a');
+      sky.addColorStop(1, '#1a3a5c');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, W, WATER_Y);
+
+      // Water gradient
+      const water = ctx.createLinearGradient(0, WATER_Y, 0, H);
+      water.addColorStop(0, '#0d47a1cc');
+      water.addColorStop(1, '#001a33');
+      ctx.fillStyle = water;
+      ctx.fillRect(0, WATER_Y, W, H - WATER_Y);
+
+      // Water surface shimmer
+      ctx.strokeStyle = 'rgba(100,200,255,0.3)';
+      ctx.lineWidth = 2;
+      for (let wx = 0; wx < W; wx += 30) {
+        const offset = Math.sin(Date.now() / 600 + wx * 0.05) * 4;
+        ctx.beginPath();
+        ctx.moveTo(wx, WATER_Y + offset);
+        ctx.lineTo(wx + 20, WATER_Y + offset + 2);
+        ctx.stroke();
+      }
+
+      // Fishing line
+      ctx.strokeStyle = 'rgba(200,230,255,0.7)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(hook.x, 0);
+      ctx.lineTo(hook.x, hook.y);
+      ctx.stroke();
+
+      // Hook
+      ctx.strokeStyle = '#cfd8dc';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(hook.x, hook.y + 8, 8, 0, Math.PI * 1.5);
+      ctx.stroke();
+
+      // Fish
+      ctx.font = '28px serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      fishes.forEach(f => {
+        if (!f.alive) return;
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        if (f.vx > 0) ctx.scale(-1, 1);
+        ctx.font = `${f.type.size}px serif`;
+        ctx.fillText(f.type.emoji, 0, 0);
+        ctx.restore();
+      });
+
+      // Particles
+      particles.forEach(p => {
+        ctx.globalAlpha = p.life;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+
+      // Game over overlay
+      if (gameOver) {
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fillRect(0, 0, W, H);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#4fc3f7';
+        ctx.font = 'bold 42px Segoe UI';
+        ctx.fillText('게임 오버!', W / 2, H / 2 - 30);
+        ctx.font = '26px Segoe UI';
+        ctx.fillStyle = '#fff';
+        ctx.fillText(`최종 점수: ${score}`, W / 2, H / 2 + 20);
+        if (score >= best) {
+          ctx.fillStyle = '#ffd54f';
+          ctx.font = '20px Segoe UI';
+          ctx.fillText('🏆 신기록!', W / 2, H / 2 + 58);
+        }
+      }
+    }
+
+    function endGame() {
+      gameOver = true;
+      if (score > best) {
+        best = score;
+        bestEl.textContent = best;
+      }
+      msgEl.textContent = score > best ? '🏆 신기록 달성!' : `게임 종료! 최종 점수: ${score}`;
+      restartBtn.style.display = 'inline-block';
+    }
+
+    startGame();
+  </script>
+</body>
+</html>
